@@ -1,0 +1,120 @@
+{
+    "schema": 1,
+    "id": "eclipsefatima.fastfetch-widget",
+    "name": "@name",
+    "version": "1.0.0",
+    "description": "@description",
+    "authors": [
+        "eclipsefatima"
+    ],
+    "license": "MIT",
+    "tags": [
+        "fastfetch",
+        "sysinfo",
+        "system",
+        "widget",
+        "desktop",
+        "terminal",
+        "rice"
+    ],
+    "serpantinum": ">=2.8.0",
+    "api": 1,
+    "icon": "󰆍",
+    "i18n": "i18n",
+    "permissions": [
+        "exec"
+    ],
+    "main": "Main.qml",
+    "contributes": {
+        "widgets": [
+            {
+                "id": "fastfetch",
+                "name": "@widget.name",
+                "icon": "󰆍",
+                "category": "system",
+                "file": "FastfetchWidget.qml",
+                "defaultWidth": 450,
+                "defaultHeight": 215,
+                "settings": [
+                    {
+                        "key": "showBackground",
+                        "type": "switch",
+                        "label": "@ws.showBackground",
+                        "default": true
+                    },
+                    {
+                        "key": "showHeader",
+                        "type": "switch",
+                        "label": "@ws.showHeader",
+                        "default": false
+                    },
+                    {
+                        "key": "fontScale",
+                        "type": "number",
+                        "label": "@ws.fontScale",
+                        "default": 100,
+                        "min": 70,
+                        "max": 140,
+                        "step": 5,
+                        "suffix": "%"
+                    }
+                ]
+            }
+        ],
+        "settings": [
+            {
+                "key": "refreshInterval",
+                "type": "number",
+                "label": "@s.refreshInterval",
+                "description": "@s.refreshIntervalDesc",
+                "default": 60,
+                "min": 0,
+                "max": 600,
+                "step": 15,
+                "suffix": "s"
+            },
+            {
+                "key": "logoMode",
+                "type": "select",
+                "label": "@s.logoMode",
+                "description": "@s.logoModeDesc",
+                "default": "auto",
+                "options": [
+                    {
+                        "value": "auto",
+                        "label": "@s.logoAuto"
+                    },
+                    {
+                        "value": "small",
+                        "label": "@s.logoSmall"
+                    },
+                    {
+                        "value": "none",
+                        "label": "@s.logoNone"
+                    }
+                ]
+            },
+            {
+                "key": "configPath",
+                "type": "text",
+                "label": "@s.configPath",
+                "description": "@s.configPathDesc",
+                "default": ""
+            },
+            {
+                "key": "useThemeColors",
+                "type": "switch",
+                "label": "@s.useThemeColors",
+                "description": "@s.useThemeColorsDesc",
+                "default": true
+            },
+            {
+                "key": "monoFont",
+                "type": "text",
+                "label": "@s.monoFont",
+                "description": "@s.monoFontDesc",
+                "default": "monospace"
+            }
+        ]
+    }
+}
