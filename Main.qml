@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.sdk
 
 PluginMain {
@@ -24,11 +25,33 @@ PluginMain {
     property bool hasFastfetch: true
     property string errorText: ""
     property string lastUpdated: ""
+    property int activeWidgetCount: 0
 
     property var _life: ({ alive: true })
 
     function _t(key, fallback) {
         return plugin ? plugin.t(key, fallback) : fallback;
+    }
+
+    function _expandHome(p) {
+        var s = String(p || "").trim();
+        var home = Quickshell.env("HOME") || "";
+        if (home !== "") {
+            if (s === "~") return home;
+            if (s.indexOf("~/") === 0) return home + s.slice(1);
+        }
+        return s;
+    }
+
+    function registerWidget() {
+        activeWidgetCount++;
+        if (activeWidgetCount === 1) {
+            refresh();
+        }
+    }
+
+    function unregisterWidget() {
+        activeWidgetCount = Math.max(0, activeWidgetCount - 1);
     }
 
     function refresh() {
@@ -43,8 +66,9 @@ PluginMain {
         fetching = true;
 
         var argv = ["fastfetch", "--pipe", "false"];
-        if (configPath !== "") {
-            argv.push("-c", configPath);
+        var cfg = _expandHome(configPath);
+        if (cfg !== "") {
+            argv.push("-c", cfg);
         }
         if (logoMode === "none") {
             argv.push("--logo-type", "none");
@@ -88,7 +112,7 @@ PluginMain {
         id: refreshTimer
         interval: Math.max(5, root.refreshIntervalSec) * 1000
         repeat: true
-        running: root.canExec && root.hasFastfetch && root.refreshIntervalSec > 0
+        running: root.canExec && root.hasFastfetch && root.refreshIntervalSec > 0 && root.activeWidgetCount > 0
         onTriggered: root.refresh()
     }
 
@@ -99,15 +123,15 @@ PluginMain {
         } else {
             hasFastfetch = true;
             errorText = "";
-            refresh();
+            if (activeWidgetCount > 0) refresh();
         }
     }
 
-    onLogoModeChanged: if (canExec && !loading) refresh()
-    onConfigPathChanged: if (canExec && !loading) refresh()
+    onLogoModeChanged: if (canExec && activeWidgetCount > 0) refresh()
+    onConfigPathChanged: if (canExec && activeWidgetCount > 0) refresh()
 
     onLoaded: {
-        refresh();
+        if (activeWidgetCount > 0) refresh();
     }
 
     onUnloading: {

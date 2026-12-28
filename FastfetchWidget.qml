@@ -33,6 +33,29 @@ Widget {
         ? Ansi.samplePreviewRaw()
         : (mainObj ? String(mainObj.rawOutput || "") : "")
 
+    property bool _registered: false
+
+    function _syncRegistration() {
+        var shouldReg = !root.previewMode && root.mainObj !== null;
+        if (shouldReg && !_registered) {
+            _registered = true;
+            root.mainObj.registerWidget();
+        } else if (!shouldReg && _registered) {
+            _registered = false;
+            if (root.mainObj) root.mainObj.unregisterWidget();
+        }
+    }
+
+    onMainObjChanged: _syncRegistration()
+    onPreviewModeChanged: _syncRegistration()
+    Component.onCompleted: _syncRegistration()
+    Component.onDestruction: {
+        if (_registered && root.mainObj) {
+            _registered = false;
+            root.mainObj.unregisterWidget();
+        }
+    }
+
     readonly property var parsed: {
         // Reactively re-render when theme colors change
         if (root.themeObj) {

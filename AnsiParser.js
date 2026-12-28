@@ -72,19 +72,24 @@ function _escapeHtmlPreserveSpaces(str) {
     return out;
 }
 
-function _visibleWidth(line) {
-    var cols = 0;
-    for (var i = 0; i < line.length; i++) {
-        var code = line.charCodeAt(i);
-        // Handle surrogate pairs (astral Unicode / Nerd Font extended glyphs)
-        if (code >= 0xD800 && code <= 0xDBFF && i + 1 < line.length) {
-            i++;
-            cols += 1;
-        } else {
-            cols += 1;
-        }
-    }
-    return cols;
+function _isEmptyCell(cell) {
+    return !cell || (cell.ch === " " && cell.bg === "");
+}
+
+function _styleKey(cell) {
+    if (!cell) return "";
+    return cell.fg + "|" + cell.bg + "|" + (cell.bold ? "1" : "0") + (cell.italic ? "1" : "0") + (cell.underline ? "1" : "0") + (cell.dim ? "1" : "0");
+}
+
+function _cellCss(cell, palette) {
+    var styles = [];
+    if (cell.fg !== "") styles.push("color:" + cell.fg);
+    else if (cell.dim) styles.push("color:" + palette[8]);
+    if (cell.bg !== "") styles.push("background-color:" + cell.bg);
+    if (cell.bold) styles.push("font-weight:700");
+    if (cell.italic) styles.push("font-style:italic");
+    if (cell.underline) styles.push("text-decoration:underline");
+    return styles.join(";");
 }
 
 function ansiToRichText(raw, themeObj, useThemeColors) {
@@ -95,178 +100,331 @@ function ansiToRichText(raw, themeObj, useThemeColors) {
     var palette = buildPalette(themeObj, useThemeColors);
     var defaultFg = (themeObj && themeObj.text) ? _colorHex(themeObj.text, "#cdd6f4") : "#cdd6f4";
 
-    // Normalize line endings and strip non-SGR terminal protocols (APC/DCS/OSC)
+    // Normalize line endings and strip non-CSI terminal protocols (APC/DCS/OSC)
     var cleaned = raw
         .replace(/\r\n/g, "\n")
-        .replace(/\r/g, "")
         .replace(/\x1b_[\s\S]*?\x1b\\/g, "")
         .replace(/\x1bP[\s\S]*?\x1b\\/g, "")
         .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "");
 
-    var rawLines = cleaned.split("\n");
+    // Virtual 2D cell grids:
+    // - mainGrid stores normal left/top-positioned cells at (row, col)
+    // - rightGrid stores cells drawn after fastfetch's right-edge jump (\x1b[9999999C \x1b[<W>D)
+    //   indexed by offset from the right anchor so "logo.position": "right" renders cleanly on the right!
+    var mainGrid = [];
+    var rightGrid = [];
+    var rightAnchorMaxOffset = 0;
 
-    // Trim leading/trailing completely empty lines (ignoring ANSI escapes)
-    function _stripAllAnsi(s) {
-        return s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
-    }
-    while (rawLines.length > 0 && _stripAllAnsi(rawLines[0]).trim() === "") {
-        rawLines.shift();
-    }
-    while (rawLines.length > 0 && _stripAllAnsi(rawLines[rawLines.length - 1]).trim() === "") {
-        rawLines.pop();
-    }
-
-    if (rawLines.length === 0) {
-        return { html: "", lineCount: 0, maxCols: 0 };
+    function ensureRow(grid, r) {
+        while (grid.length <= r) grid.push([]);
+        return grid[r];
     }
 
-    // Remove shared leading space padding (e.g. logo.padding.left) while keeping exact column alignment
-    var minLead = 9999;
-    for (var k = 0; k < rawLines.length; k++) {
-        var plainL = _stripAllAnsi(rawLines[k]);
-        if (plainL.trim() === "") continue;
-        var leadM = plainL.match(/^( +)/);
-        var leadCnt = leadM ? leadM[1].length : 0;
-        if (leadCnt < minLead) minLead = leadCnt;
-    }
-    if (minLead > 0 && minLead < 9999) {
-        for (var k2 = 0; k2 < rawLines.length; k2++) {
-            var toDrop = minLead;
-            var ln = rawLines[k2];
-            var outLn = "";
-            var pos = 0;
-            while (pos < ln.length && toDrop > 0) {
-                if (ln.charAt(pos) === "\x1b" && ln.charAt(pos + 1) === "[") {
-                    var endM = ln.slice(pos).match(/^\x1b\[[0-9;?]*[A-Za-z]/);
-                    if (endM) {
-                        outLn += endM[0];
-                        pos += endM[0].length;
-                        continue;
-                    }
-                }
-                if (ln.charAt(pos) === " ") {
-                    toDrop--;
-                    pos++;
-                } else {
-                    break;
-                }
-            }
-            rawLines[k2] = outLn + ln.slice(pos);
-        }
-    }
+    var row = 0;
+    var col = 0;
+    var savedRow = 0;
+    var savedCol = 0;
+    var inRightPane = false;
+    var rightCol = 0; // distance from right anchor (0..rightBack)
 
     var fg = "";
+    var bg = "";
     var bold = false;
     var italic = false;
     var underline = false;
     var dim = false;
 
-    var htmlLines = [];
-    var maxCols = 0;
+    function putChar(glyph) {
+        var cell = {
+            ch: glyph,
+            fg: fg,
+            bg: bg,
+            bold: bold,
+            italic: italic,
+            underline: underline,
+            dim: dim
+        };
+        if (inRightPane) {
+            var rRow = ensureRow(rightGrid, row);
+            if (rightCol >= 0) {
+                rRow[rightCol] = cell;
+                rightCol++;
+                if (rightCol > rightAnchorMaxOffset) rightAnchorMaxOffset = rightCol;
+            }
+        } else {
+            var mRow = ensureRow(mainGrid, row);
+            if (col >= 0 && col < 400) {
+                mRow[col] = cell;
+                col++;
+            }
+        }
+    }
 
-    var csiRe = /\x1b\[([0-9;?]*)([A-Za-z])/g;
+    var i = 0;
+    var len = cleaned.length;
+    while (i < len) {
+        var ch = cleaned.charAt(i);
+        if (ch === "\n") {
+            row++;
+            col = 0;
+            inRightPane = false;
+            rightCol = 0;
+            i++;
+            continue;
+        }
+        if (ch === "\r") {
+            col = 0;
+            inRightPane = false;
+            rightCol = 0;
+            i++;
+            continue;
+        }
+        if (ch === "\t") {
+            var tabStop = 4 - (col % 4);
+            for (var t = 0; t < tabStop; t++) putChar(" ");
+            i++;
+            continue;
+        }
+        if (ch === "\x1b" && i + 1 < len && cleaned.charAt(i + 1) === "[") {
+            var m = cleaned.slice(i).match(/^\x1b\[([0-9;?]*)([A-Za-z])/);
+            if (m) {
+                i += m[0].length;
+                var paramsStr = m[1] || "";
+                var cmd = m[2];
 
-    for (var li = 0; li < rawLines.length; li++) {
-        var line = rawLines[li];
-        var outParts = [];
-        var plainBuf = "";
-        var lastIdx = 0;
-        csiRe.lastIndex = 0;
+                if (paramsStr.indexOf("?") !== -1) {
+                    continue;
+                }
 
-        function pushSegment(seg) {
-            if (!seg) return;
-            plainBuf += seg;
-            var esc = _escapeHtmlPreserveSpaces(seg);
-            var styles = [];
-            if (fg !== "") styles.push("color:" + fg);
-            else if (dim) styles.push("color:" + palette[8]);
-            if (bold) styles.push("font-weight:700");
-            if (italic) styles.push("font-style:italic");
-            if (underline) styles.push("text-decoration:underline");
-            if (styles.length > 0) {
-                outParts.push('<span style="' + styles.join(";") + '">' + esc + "</span>");
-            } else {
-                outParts.push(esc);
+                var nums = paramsStr === "" ? [] : paramsStr.split(";").map(function (x) {
+                    var v = parseInt(x, 10);
+                    return isNaN(v) ? 0 : v;
+                });
+                var n1 = nums.length > 0 && nums[0] > 0 ? nums[0] : 1;
+
+                if (cmd === "A") { // Cursor Up
+                    row = Math.max(0, row - n1);
+                } else if (cmd === "B") { // Cursor Down
+                    row = Math.min(200, row + n1);
+                } else if (cmd === "C") { // Cursor Forward
+                    if (n1 >= 999) {
+                        // Fastfetch "position": "right" jumps to right edge via \x1b[9999999C
+                        inRightPane = true;
+                        rightCol = 0;
+                    } else if (inRightPane) {
+                        rightCol += n1;
+                    } else {
+                        col = Math.min(400, col + n1);
+                    }
+                } else if (cmd === "D") { // Cursor Backward
+                    if (inRightPane) {
+                        // \x1b[9999999C\x1b[16D positions at the start of the right-aligned logo
+                        rightCol = 0;
+                        if (n1 > rightAnchorMaxOffset) rightAnchorMaxOffset = n1;
+                    } else {
+                        col = Math.max(0, col - n1);
+                    }
+                } else if (cmd === "E") { // Cursor Next Line
+                    row = Math.min(200, row + n1);
+                    col = 0;
+                    inRightPane = false;
+                } else if (cmd === "F") { // Cursor Previous Line
+                    row = Math.max(0, row - n1);
+                    col = 0;
+                    inRightPane = false;
+                } else if (cmd === "G") { // Cursor Horizontal Absolute (1-based)
+                    inRightPane = false;
+                    col = Math.max(0, n1 - 1);
+                } else if (cmd === "H" || cmd === "f") { // Cursor Position (1-based row;col)
+                    inRightPane = false;
+                    var rPos = nums.length > 0 && nums[0] > 0 ? nums[0] : 1;
+                    var cPos = nums.length > 1 && nums[1] > 0 ? nums[1] : 1;
+                    row = Math.max(0, Math.min(200, rPos - 1));
+                    col = Math.max(0, Math.min(400, cPos - 1));
+                } else if (cmd === "s") {
+                    savedRow = row;
+                    savedCol = col;
+                } else if (cmd === "u") {
+                    row = savedRow;
+                    col = savedCol;
+                    inRightPane = false;
+                } else if (cmd === "m") { // SGR colors & attributes
+                    var codes = nums.length === 0 ? [0] : nums;
+                    for (var ci = 0; ci < codes.length; ci++) {
+                        var c = codes[ci];
+                        if (c === 0) {
+                            fg = "";
+                            bg = "";
+                            bold = false;
+                            italic = false;
+                            underline = false;
+                            dim = false;
+                        } else if (c === 1) {
+                            bold = true;
+                        } else if (c === 2) {
+                            dim = true;
+                        } else if (c === 3) {
+                            italic = true;
+                        } else if (c === 4) {
+                            underline = true;
+                        } else if (c === 22) {
+                            bold = false;
+                            dim = false;
+                        } else if (c === 23) {
+                            italic = false;
+                        } else if (c === 24) {
+                            underline = false;
+                        } else if (c === 39) {
+                            fg = "";
+                        } else if (c === 49) {
+                            bg = "";
+                        } else if (c >= 30 && c <= 37) {
+                            fg = palette[c - 30];
+                        } else if (c >= 90 && c <= 97) {
+                            fg = palette[8 + (c - 90)];
+                        } else if (c >= 40 && c <= 47) {
+                            bg = palette[c - 40];
+                        } else if (c >= 100 && c <= 107) {
+                            bg = palette[8 + (c - 100)];
+                        } else if (c === 38) {
+                            if (ci + 2 < codes.length && codes[ci + 1] === 5) {
+                                fg = _ansi256Color(codes[ci + 2], palette);
+                                ci += 2;
+                            } else if (ci + 4 < codes.length && codes[ci + 1] === 2) {
+                                fg = "#" + _toHexByte(codes[ci + 2]) + _toHexByte(codes[ci + 3]) + _toHexByte(codes[ci + 4]);
+                                ci += 4;
+                            }
+                        } else if (c === 48) {
+                            if (ci + 2 < codes.length && codes[ci + 1] === 5) {
+                                bg = _ansi256Color(codes[ci + 2], palette);
+                                ci += 2;
+                            } else if (ci + 4 < codes.length && codes[ci + 1] === 2) {
+                                bg = "#" + _toHexByte(codes[ci + 2]) + _toHexByte(codes[ci + 3]) + _toHexByte(codes[ci + 4]);
+                                ci += 4;
+                            }
+                        }
+                    }
+                }
+                continue;
             }
         }
 
-        var m;
-        while ((m = csiRe.exec(line)) !== null) {
-            if (m.index > lastIdx) {
-                pushSegment(line.slice(lastIdx, m.index));
-            }
-            lastIdx = csiRe.lastIndex;
+        // Handle UTF-16 surrogate pairs (Nerd Font extended icons / emoji)
+        var codeUnit = cleaned.charCodeAt(i);
+        if (codeUnit >= 0xD800 && codeUnit <= 0xDBFF && i + 1 < len) {
+            putChar(cleaned.slice(i, i + 2));
+            i += 2;
+        } else if (codeUnit >= 0x20) {
+            putChar(ch);
+            i++;
+        } else {
+            i++;
+        }
+    }
 
-            var paramsStr = m[1] || "";
-            var cmd = m[2];
-
-            // Cursor forward (\x1b[<n>C) -> n spaces
-            if (cmd === "C") {
-                var nSpaces = Math.max(1, Math.min(80, parseInt(paramsStr || "1", 10) || 1));
-                var sp = "";
-                for (var s = 0; s < nSpaces; s++) sp += " ";
-                pushSegment(sp);
-                continue;
-            }
-
-            // SGR color / style sequences (\x1b[...m)
-            if (cmd !== "m" || paramsStr.indexOf("?") !== -1) {
-                continue;
-            }
-
-            var codes = paramsStr === "" ? [0] : paramsStr.split(";").map(function (x) {
-                var v = parseInt(x, 10);
-                return isNaN(v) ? 0 : v;
-            });
-
-            for (var ci = 0; ci < codes.length; ci++) {
-                var c = codes[ci];
-                if (c === 0) {
-                    fg = "";
-                    bold = false;
-                    italic = false;
-                    underline = false;
-                    dim = false;
-                } else if (c === 1) {
-                    bold = true;
-                } else if (c === 2) {
-                    dim = true;
-                } else if (c === 3) {
-                    italic = true;
-                } else if (c === 4) {
-                    underline = true;
-                } else if (c === 22) {
-                    bold = false;
-                    dim = false;
-                } else if (c === 23) {
-                    italic = false;
-                } else if (c === 24) {
-                    underline = false;
-                } else if (c === 39) {
-                    fg = "";
-                } else if (c >= 30 && c <= 37) {
-                    fg = palette[c - 30];
-                } else if (c >= 90 && c <= 97) {
-                    fg = palette[8 + (c - 90)];
-                } else if (c === 38) {
-                    if (ci + 2 < codes.length && codes[ci + 1] === 5) {
-                        fg = _ansi256Color(codes[ci + 2], palette);
-                        ci += 2;
-                    } else if (ci + 4 < codes.length && codes[ci + 1] === 2) {
-                        fg = "#" + _toHexByte(codes[ci + 2]) + _toHexByte(codes[ci + 3]) + _toHexByte(codes[ci + 4]);
-                        ci += 4;
-                    }
+    // Merge rightGrid onto the right of mainGrid if fastfetch used "position": "right"
+    var totalRows = Math.max(mainGrid.length, rightGrid.length);
+    if (rightGrid.length > 0 && rightAnchorMaxOffset > 0) {
+        var maxMainCol = 0;
+        for (var mr = 0; mr < mainGrid.length; mr++) {
+            var mLine = mainGrid[mr];
+            if (!mLine) continue;
+            for (var mc = mLine.length - 1; mc >= 0; mc--) {
+                if (!_isEmptyCell(mLine[mc])) {
+                    if (mc + 1 > maxMainCol) maxMainCol = mc + 1;
+                    break;
                 }
             }
         }
+        var rightStart = maxMainCol > 0 ? (maxMainCol + 3) : 0;
+        for (var rr = 0; rr < rightGrid.length; rr++) {
+            var rLine = rightGrid[rr];
+            if (!rLine || rLine.length === 0) continue;
+            var dst = ensureRow(mainGrid, rr);
+            for (var rc = 0; rc < rLine.length; rc++) {
+                if (!_isEmptyCell(rLine[rc])) {
+                    dst[rightStart + rc] = rLine[rc];
+                }
+            }
+        }
+        totalRows = mainGrid.length;
+    }
 
-        if (lastIdx < line.length) {
-            pushSegment(line.slice(lastIdx));
+    // Helper: does row have any visible content (non-space glyph OR background color)?
+    function rowBounds(rLine) {
+        if (!rLine || rLine.length === 0) return { first: -1, last: -1 };
+        var first = -1;
+        var last = -1;
+        for (var c = 0; c < rLine.length; c++) {
+            if (!_isEmptyCell(rLine[c])) {
+                if (first === -1) first = c;
+                last = c;
+            }
+        }
+        return { first: first, last: last };
+    }
+
+    var topRow = 0;
+    while (topRow < totalRows && rowBounds(mainGrid[topRow]).first === -1) topRow++;
+    var botRow = totalRows - 1;
+    while (botRow >= topRow && rowBounds(mainGrid[botRow]).first === -1) botRow--;
+
+    if (topRow > botRow) {
+        return { html: "", lineCount: 0, maxCols: 0 };
+    }
+
+    // Compute shared leading empty columns across all non-empty rows (preserving colored bg squares!)
+    var minLead = 9999;
+    for (var r1 = topRow; r1 <= botRow; r1++) {
+        var b1 = rowBounds(mainGrid[r1]);
+        if (b1.first !== -1 && b1.first < minLead) minLead = b1.first;
+    }
+    if (minLead >= 9999) minLead = 0;
+
+    var htmlLines = [];
+    var maxCols = 0;
+
+    for (var r2 = topRow; r2 <= botRow; r2++) {
+        var cells = mainGrid[r2] || [];
+        var b2 = rowBounds(cells);
+        if (b2.last === -1) {
+            htmlLines.push("&nbsp;");
+            continue;
+        }
+        var rowLen = (b2.last - minLead) + 1;
+        if (rowLen > maxCols) maxCols = rowLen;
+
+        var parts = [];
+        var curKey = null;
+        var curCss = "";
+        var curBuf = "";
+
+        function flushRun() {
+            if (!curBuf) return;
+            var esc = _escapeHtmlPreserveSpaces(curBuf);
+            if (curCss !== "") {
+                parts.push('<span style="' + curCss + '">' + esc + "</span>");
+            } else {
+                parts.push(esc);
+            }
+            curBuf = "";
         }
 
-        var visW = _visibleWidth(plainBuf.replace(/\s+$/, ""));
-        if (visW > maxCols) maxCols = visW;
-        htmlLines.push(outParts.length > 0 ? outParts.join("") : "&nbsp;");
+        for (var c2 = minLead; c2 <= b2.last; c2++) {
+            var cell = cells[c2];
+            if (!cell) {
+                cell = { ch: " ", fg: "", bg: "", bold: false, italic: false, underline: false, dim: false };
+            }
+            var k = _styleKey(cell);
+            if (k !== curKey) {
+                flushRun();
+                curKey = k;
+                curCss = _cellCss(cell, palette);
+            }
+            curBuf += cell.ch;
+        }
+        flushRun();
+        htmlLines.push(parts.length > 0 ? parts.join("") : "&nbsp;");
     }
 
     var body = '<div style="color:' + defaultFg + '; white-space:pre;">' + htmlLines.join("<br/>") + "</div>";
