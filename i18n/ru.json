@@ -1,0 +1,33 @@
+{
+    "name": "Fastfetch",
+    "description": "Виджет рабочего стола с вашим выводом fastfetch и цветами в стиле активной темы",
+    "widget": {
+        "name": "Fastfetch",
+        "loading": "Запуск fastfetch..."
+    },
+    "ws": {
+        "showBackground": "Показывать фон карточки",
+        "showHeader": "Показывать заголовок",
+        "fontScale": "Масштаб текста"
+    },
+    "s": {
+        "refreshInterval": "Интервал обновления",
+        "refreshIntervalDesc": "Как часто обновлять fastfetch (0 — только при запуске и по клику)",
+        "logoMode": "Режим логотипа",
+        "logoModeDesc": "Использовать ваш конфиг fastfetch как есть, маленький ASCII-логотип или скрыть логотип",
+        "logoAuto": "Из конфига fastfetch",
+        "logoSmall": "Маленький ASCII-логотип",
+        "logoNone": "Без логотипа",
+        "configPath": "Свой файл конфига (необязательно)",
+        "configPathDesc": "Путь к JSONC-конфигу fastfetch (пусто — используется ~/.config/fastfetch/config.jsonc)",
+        "useThemeColors": "Цвета из темы Serpantinum",
+        "useThemeColorsDesc": "Адаптировать стандартные ANSI-цвета под текущую палитру темы оболочки",
+        "monoFont": "Моноширинный шрифт",
+        "monoFontDesc": "Шрифт для ASCII-графики и иконок Nerd Font (напр. monospace или Iosevka Nerd Font)"
+    },
+    "error": {
+        "noExec": "Требуется разрешение на выполнение команд.",
+        "notInstalled": "fastfetch не установлен.",
+        "execFailed": "Не удалось запустить fastfetch."
+    }
+}

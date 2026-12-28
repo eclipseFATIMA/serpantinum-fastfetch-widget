@@ -1,1 +1,33 @@
-{}
+{
+    "name": "Fastfetch",
+    "description": "Desktop widget showing your live fastfetch output with ANSI colors matched to your theme",
+    "widget": {
+        "name": "Fastfetch",
+        "loading": "Running fastfetch..."
+    },
+    "ws": {
+        "showBackground": "Show card background",
+        "showHeader": "Show header bar",
+        "fontScale": "Text scale"
+    },
+    "s": {
+        "refreshInterval": "Refresh interval",
+        "refreshIntervalDesc": "How often to re-run fastfetch (0 = refresh only on startup and click)",
+        "logoMode": "Logo style",
+        "logoModeDesc": "Use your fastfetch config as-is, force a small ASCII logo, or hide the logo",
+        "logoAuto": "From fastfetch config",
+        "logoSmall": "Small ASCII logo",
+        "logoNone": "No logo",
+        "configPath": "Custom config path (optional)",
+        "configPathDesc": "Path to a fastfetch JSONC config file (leave empty to use ~/.config/fastfetch/config.jsonc)",
+        "useThemeColors": "Match Serpantinum theme colors",
+        "useThemeColorsDesc": "Map standard ANSI colors to the active Serpantinum theme palette",
+        "monoFont": "Monospace font",
+        "monoFontDesc": "Font family used to render ASCII art and Nerd Font icons (e.g. monospace or Iosevka Nerd Font)"
+    },
+    "error": {
+        "noExec": "Command execution permission is required.",
+        "notInstalled": "fastfetch is not installed.",
+        "execFailed": "Could not run fastfetch."
+    }
+}
